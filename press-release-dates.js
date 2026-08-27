@@ -287,7 +287,7 @@ const MONTH_RE = Object.keys(MONTHS)
 // grabbing a meeting date, a conference-call date or a reporting-period reference.
 // "Ciudad de México", "Mexico City", and every punctuation of the old federal-district
 // form the archive uses across 25 years: "México D.F.", "México, D. F.", "Mexico D.F".
-const CITY = String.raw`(?:ciudad\s+de\s+mexico|mexico\s*,?\s*d\s*\.?\s*f\s*\.?|mexico\s+city)`;
+const CITY = String.raw`(?:ciudad\s+de\s+mexico|mexico\s*,?\s*d\s*\.?\s*f\s*\.?|mexico\s+city)(?:\s*,?\s*mexico)?`;
 
 // "8 de marzo de 2018", "7 de Abril 2005"
 const DATELINE_DMY = new RegExp(
@@ -373,46 +373,12 @@ function filenamePrecision(name) {
 }
 
 /**
- * Month + year from the filename, with the day defaulted to the 1st.
- *
- * Last-resort only. This is the *reporting period*, not the publication date (see the file
- * header), so the day is a placeholder and the month may be out by one. Rows built this way
- * are marked approximate so nobody mistakes them for a date read off the document.
- */
-function dateFromFilenameMonth(name) {
-  const base = stripAccents(name.replace(/\.pdf$/i, ""));
-  const yearOf = (raw) => (raw.length === 2 ? (+raw < 90 ? 2000 + +raw : 1900 + +raw) : +raw);
-
-  // "TP 2001-11", "2014-03"
-  let m = base.match(/(?:^|\D)((?:19|20)\d{2})[-. _](\d{1,2})(?:\D|$)/);
-  if (m && +m[2] >= 1 && +m[2] <= 12) {
-    return { year: +m[1], month: +m[2], day: 1, approximate: true };
-  }
-  // "agosto 2006", "January 2026"
-  m = base.match(new RegExp(`(${MONTH_RE})[^0-9a-z]{0,3}((?:19|20)\\d{2})`, "i"));
-  if (m) {
-    return { year: +m[2], month: MONTHS[m[1].toLowerCase()], day: 1, approximate: true };
-  }
-  // "Abr-18", "Mar-14" — hyphen-joined two digits after a month word is the year, which
-  // §4.2 of the research confirmed against the folder paths. A *space*-separated number is
-  // a day and is handled by dateFromFilenameDayMonth instead.
-  m = base.match(new RegExp(`(${MONTH_RE})[-._](\\d{2})(?:\\D|$)`, "i"));
-  if (m) {
-    return { year: yearOf(m[2]), month: MONTHS[m[1].toLowerCase()], day: 1, approximate: true };
-  }
-  // A filename with a year but no month is deliberately NOT handled here. Defaulting its
-  // month to January would discard the month the folder path already gives us, so the
-  // cascade falls through to dateFromFolder instead — see resolve().
-  return null;
-}
-
-/**
  * Day + month from the filename, taking the year from the folder when the name omits it.
  *
  * A bare number next to a month word is a day: "June 29 Bolsa Release.pdf" is the 29th of
  * June, not the year 2029. When the filename carries no year, the folder supplies it — but
  * only if the filename month matches the folder month, which keeps us from pinning a date
- * to the wrong year. This yields a genuine day, so the result is not marked approximate.
+ * to the wrong year. This yields a genuine day, so it counts as a real date.
  */
 function dateFromFilenameDayMonth(name, path) {
   const base = stripAccents(name.replace(/\.pdf$/i, ""));
@@ -450,19 +416,6 @@ function dateFromFilenameDayMonth(name, path) {
   return null;
 }
 
-/** Year + month from the folder path, day defaulted to the 1st. Same caveats as above. */
-function dateFromFolder(path) {
-  const { year, month } = folderPeriod(path);
-  if (!year) return null;
-  return {
-    year,
-    month: month ?? 1,
-    day: 1,
-    approximate: true,
-    yearOnly: month == null,
-  };
-}
-
 /** The Dropbox folder a file sits in, for the review worklists. */
 const folderOf = (path) => (path ?? "").split("/").slice(0, -1).join("/") || "/";
 
@@ -482,7 +435,7 @@ function folderPeriod(path) {
  * A filename that already carries year + month + day is trusted outright and the PDF is
  * never opened. For every other file the PDF is read, because the printed dateline is the
  * only place a real publication day exists. The month/year implied by a filename or folder
- * is the last resort, and anything built from it is marked approximate.
+ * is never invented: a file with no printed day gets no date at all and goes to review.
  */
 async function resolve(item, cacheDir) {
   const safe = item.path
@@ -506,13 +459,9 @@ async function resolve(item, cacheDir) {
     ["filename-day", dayMonth?.yearFromName ? dayMonth : null],
   ];
 
-  // Partial name information — a month, or only a year. Used after the PDF, never before,
-  // since these give the reporting period and default the day.
-  const partialInName = [
-    ["filename-day", dayMonth],
-    ["filename-month", dateFromFilenameMonth(item.filename)],
-    ["folder", dateFromFolder(item.path)],
-  ];
+  // A day+month in the name whose year the folder supplies. This still yields a real day,
+  // so it is a genuine date rather than a guess.
+  const partialInName = [["filename-day", dayMonth]];
 
   /** Read the PDF, which requires downloading it first. */
   const fromPdf = async () => {
@@ -550,7 +499,7 @@ async function resolve(item, cacheDir) {
       if (!found) continue;
 
       let gap = null;
-      if (period.year && !found.approximate) {
+      if (period.year) {
         gap =
           (found.year - period.year) * 12 +
           (found.month - (period.month ?? found.month));
@@ -561,12 +510,6 @@ async function resolve(item, cacheDir) {
           : `${gap > 0 ? "+" : ""}${gap} months from folder period ${period.year}-${period.month ?? "??"}`;
 
 
-      // A two-digit group in a filename is not always a year: "June 29 Bolsa Release.pdf"
-      // reads 29 as 2029. The folder year is structurally reliable, so let it veto.
-      if (found.approximate && period.year && Math.abs(found.year - period.year) > 1) {
-        rejected = `filename year ${found.year} contradicts folder ${period.year}`;
-        continue;
-      }
 
       Object.assign(row, found, { source });
       if (gap !== null) {
@@ -585,7 +528,18 @@ async function resolve(item, cacheDir) {
   // 3. Only if the document cannot say, fall back to the month/year the name implies.
   if (tryAll(partialInName)) return row;
 
-  row.note = rejected || row.note || "no date found";
+  // Nothing produced a real day. Leave the date blank rather than inventing one: the
+  // filename/folder month is the reporting period, and a defaulted 1st is indistinguishable
+  // from a real date once it is in the CSV.
+  const known = period.month
+    ? `filename/folder says ${period.year}-${String(period.month).padStart(2, "0")}`
+    : period.year
+      ? `filename/folder says ${period.year} only`
+      : "no date in the filename or folder either";
+  row.note =
+    rejected ||
+    row.note ||
+    `no publication date printed in the document; ${known} — needs a person to read it`;
   return row;
 }
 
@@ -604,22 +558,16 @@ function assignStatus(rows) {
     if (row.rawNote === undefined) row.rawNote = row.note ?? "";
     row.note = row.rawNote;
     if (!row.year) {
-      row.status = "manual";
-      row.action = "MANUALLY ADD DATE";
+      // Date columns stay empty. A person opens the file and supplies the date.
+      row.status = "review";
+      row.action = "HUMAN REVIEW NEEDED";
       continue;
     }
 
     // A date is only CONFIRMED when a real day was established — either the filename
     // carried the whole date, or the document was read and its year+month agree with the
     // period the filename/folder names. Everything else goes to a person.
-    if (row.approximate) {
-      const from = row.source === "folder" ? "folder path" : "filename";
-      row.status = "review";
-      row.action = "HUMAN REVIEW NEEDED";
-      row.note = row.yearOnly
-        ? `no day anywhere — year only from ${from}, month and day defaulted to 1 Jan`
-        : `no day anywhere — month+year from ${from}, day defaulted to the 1st`;
-    } else if (row.note) {
+    if (row.note) {
       // resolve() only leaves a note when the document's date is impossible — more than
       // two months from the period the file is filed under. A release published the month
       // after the period it reports on is normal and is not flagged.
@@ -672,9 +620,7 @@ const bar = (count, total, width = 28) => {
 function report(rows, csvPath) {
   const total = rows.length;
   const confirmed = rows.filter((r) => r.status === "ok");
-  const confirmDay = [];
   const review = rows.filter((r) => r.status === "review");
-  const manual = rows.filter((r) => r.status === "manual");
 
   const line = (label, n) =>
     console.log(
@@ -694,11 +640,11 @@ function report(rows, csvPath) {
     items.forEach((row, i) => {
       console.log("");
       console.log(`  ${String(i + 1).padStart(3)}. ${row.filename}`);
-      if (showDate) {
-        console.log(
-          `       date  : ${row.year}-${String(row.month).padStart(2, "0")}-${String(row.day).padStart(2, "0")}`,
-        );
-      }
+      console.log(
+        row.year
+          ? `       date  : ${row.year}-${String(row.month).padStart(2, "0")}-${String(row.day).padStart(2, "0")}`
+          : "       date  : (blank — left empty in the CSV)",
+      );
       console.log(`       where : ${folderOf(row.path)}`);
       console.log(`       why   : ${row.note}`);
     });
@@ -713,13 +659,9 @@ function report(rows, csvPath) {
   line("Total PDFs", total);
   console.log("");
   line("CONFIRMED — exact date, ready to import", confirmed.length);
-  line("CONFIRM DAY — day is a guess", confirmDay.length);
   line("HUMAN REVIEW NEEDED", review.length);
-  line("MANUALLY ADD DATE", manual.length);
 
-  worklist("CONFIRM DAY", confirmDay, true);
   worklist("HUMAN REVIEW NEEDED", review, true);
-  worklist("MANUALLY ADD DATE", manual, false);
   console.log("");
 }
 
