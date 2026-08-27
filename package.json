@@ -1,0 +1,14 @@
+{
+  "name": "asur-press-release-dates",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Dry run: extract the publication date of every ASUR press release in the client Dropbox handover.",
+  "scripts": {
+    "dry-run": "node press-release-dates.js --limit 40",
+    "dry-run:all": "node press-release-dates.js"
+  },
+  "dependencies": {
+    "unpdf": "^0.12.1"
+  }
+}
