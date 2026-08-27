@@ -1,0 +1,13 @@
+# Generated output — re-created by `node press-release-dates.js`
+*.csv
+
+# Downloaded PDFs and the Dropbox inventory/checkpoint. Large, and reproducible.
+.cache/
+
+# Dependencies
+node_modules/
+package-lock.json
+
+# Logs and OS cruft
+*.log
+.DS_Store
