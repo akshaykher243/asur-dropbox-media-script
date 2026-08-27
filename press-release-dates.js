@@ -824,6 +824,18 @@ async function runBatches(files, options, onFlush) {
 }
 
 async function main() {
+  // Cookie capture uses Headers.getSetCookie(), added in Node 19.7. On older runtimes it
+  // is simply absent, the cookie jar stays empty, and the Dropbox listing fails with a
+  // confusing CSRF error — so fail loudly here instead.
+  const major = Number(process.versions.node.split(".")[0]);
+  if (major < 20) {
+    console.error(
+      `This script needs Node 20 or newer (found ${process.versions.node}).\n` +
+        "Install a current Node — e.g. `nvm install 20 && nvm use 20` — and re-run.",
+    );
+    process.exit(1);
+  }
+
   const options = parseArgs(process.argv.slice(2));
   await mkdir(options.cache, { recursive: true });
   await mkdir(dirname(options.out) === "." ? "." : dirname(options.out), {

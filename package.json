@@ -10,5 +10,8 @@
   },
   "dependencies": {
     "unpdf": "^0.12.1"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }
