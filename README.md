@@ -14,11 +14,18 @@ the CMS, never writes to any repo, and never modifies anything in Dropbox.
 ## Run it
 
 ```bash
-npm install                              # once
+# 1. install the one dependency (first time only)
+npm install
 
-node press-release-dates.js --limit 40   # quick check, 40 files spread across the archive
-node press-release-dates.js              # full run, all 905 files
+# 2a. quick check — 40 files spread across the archive, finishes in about a minute
+node press-release-dates.js --limit 40
+
+# 2b. or the full run — every file in the archive
+node press-release-dates.js
 ```
+
+Both are dry runs. There is no other mode: the script cannot write to the CMS or to
+Dropbox.
 
 Or via npm:
 
@@ -31,16 +38,16 @@ npm run dry-run:all    # everything
 then downloads the PDFs it needs to read. Both are cached in `.cache/`, so every later run
 starts in seconds.
 
-## Output
+## What you get
 
-`press_release_dates.csv`
+Counts and a full worklist printed to the terminal, plus `press_release_dates.csv`:
 
 | Column | Meaning |
 |---|---|
 | `no.` | row number |
 | `filename` | the PDF's filename |
 | `year`, `month`, `date` | the publication date, split into three columns |
-| `status` | blank = confirmed; otherwise `HUMAN REVIEW NEEDED` or `MANUALLY ADD DATE` |
+| `status` | blank = confirmed; `HUMAN REVIEW NEEDED` = a person must check or supply the date |
 | `reason` | why the row needs attention |
 | `location` | the Dropbox folder the file sits in |
 
@@ -52,8 +59,15 @@ every file needing attention, with its location and reason.
 1. **Filename already has year + month + day** → taken as-is, the PDF is not opened.
 2. **Otherwise the PDF is read**, and the dateline printed on page 1 is the date —
    e.g. `Ciudad de México a 8 de marzo de 2018` or `Mexico City, January 7, 2008`.
-3. **No date printed in the document** → falls back to the month/year the filename or
-   folder implies, with the day defaulted to the 1st, and is flagged `HUMAN REVIEW NEEDED`.
+3. **No date printed in the document** → `year`, `month` and `date` are left **empty** and
+   the row is flagged `HUMAN REVIEW NEEDED`. The `reason` column records what the filename
+   and folder do say, e.g. `filename/folder says 2003-04`, as a starting point.
+
+**No date is ever invented.** A day is never defaulted to the 1st and a month is never
+guessed from the folder. If the document does not print a publication date — or prints
+several dates with no dateline, as the *convocatoria* notices do — the row stays blank for a
+person to fill in. A guessed date written into the CSV is indistinguishable from a real one,
+which is the failure this avoids.
 
 The PDF's *creation timestamp* is deliberately not used. In this archive it is often a later
 re-export, and once written into the CSV it would be indistinguishable from a real date.
@@ -63,8 +77,8 @@ re-export, and once written into the CSV it would be indistinguishable from a re
 The year/month in a filename or folder path is the **reporting period**, not the publication
 date. `Trafico-Pasajeros-Oct-22.pdf` sits in `/2022/10/` but was published 7 November 2022;
 the notice for the April 2018 shareholders' meeting sits in `/2018/4/` but was published
-8 March 2018. Only 19% of filenames carry a real day, so for the rest the document text is
-the only source.
+8 March 2018. Only about a fifth of filenames carry a real day, so for the rest the
+document text is the only source.
 
 ## Options
 

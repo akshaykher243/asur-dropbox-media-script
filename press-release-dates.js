@@ -587,29 +587,47 @@ const csvCell = (value) => {
   return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 };
 
+const CSV_HEADER = [
+  "no.",
+  "filename",
+  "year",
+  "month",
+  "date",
+  "status",
+  "reason",
+  "location",
+];
+
+const csvRow = (row) =>
+  [
+    row.no,
+    row.filename,
+    row.year ?? "",
+    row.month ?? "",
+    row.day ?? "",
+    row.action ?? "",
+    row.note ?? "",
+    folderOf(row.path),
+  ]
+    .map(csvCell)
+    .join(",");
+
 async function writeCsv(rows, path) {
-  const lines = [
-    ["no.", "filename", "year", "month", "date", "status", "reason", "location"].join(
-      ",",
-    ),
-  ];
+  // Number the rows once here so the review CSV can carry the same `no.` — a row keeps one
+  // identity across both files, which is what makes them cross-referencable.
   rows.forEach((row, i) => {
-    lines.push(
-      [
-        i + 1,
-        row.filename,
-        row.year ?? "",
-        row.month ?? "",
-        row.day ?? "",
-        row.action ?? "",
-        row.note ?? "",
-        folderOf(row.path),
-      ]
-        .map(csvCell)
-        .join(","),
-    );
+    row.no = i + 1;
   });
+  const lines = [CSV_HEADER.join(","), ...rows.map(csvRow)];
   await writeFile(path, lines.join("\n") + "\n", "utf8");
+}
+
+/** The rows needing a person, as their own file. Same columns, same row numbers. */
+async function writeReviewCsv(rows, path) {
+  const review = rows.filter((r) => r.status === "review");
+  const lines = [CSV_HEADER.join(","), ...review.map(csvRow)];
+  await writeFile(path, lines.join("\n") + "\n", "utf8");
+  return review.length;
 }
 
 const bar = (count, total, width = 28) => {
@@ -617,7 +635,7 @@ const bar = (count, total, width = 28) => {
   return "#".repeat(filled) + ".".repeat(width - filled);
 };
 
-function report(rows, csvPath) {
+function report(rows, csvPath, reviewPath, reviewCount) {
   const total = rows.length;
   const confirmed = rows.filter((r) => r.status === "ok");
   const review = rows.filter((r) => r.status === "review");
@@ -653,7 +671,8 @@ function report(rows, csvPath) {
   console.log("");
   console.log("=".repeat(76));
   console.log("  DRY RUN — no CMS writes, no Dropbox writes.");
-  console.log(`  ${csvPath}`);
+  console.log(`  ${csvPath}`.padEnd(56) + `all ${rows.length} files`);
+  console.log(`  ${reviewPath}`.padEnd(56) + `the ${reviewCount} needing review`);
   console.log("=".repeat(76));
   console.log("");
   line("Total PDFs", total);
@@ -671,6 +690,7 @@ function parseArgs(argv) {
   const options = {
     limit: null,
     out: "press_release_dates.csv",
+    reviewOut: "press_release_dates_review.csv",
     cache: ".cache/pdfs",
     inventory: ".cache/inventory.json",
     progress: ".cache/progress.json",
@@ -699,6 +719,7 @@ function parseArgs(argv) {
     const value = inline ?? argv[++i];
     if (flag === "--limit") options.limit = Number(value);
     else if (flag === "--out") options.out = value;
+    else if (flag === "--review-out") options.reviewOut = value;
     else if (flag === "--cache") options.cache = value;
     else if (flag === "--inventory") options.inventory = value;
     else if (flag === "--batch") options.batch = Number(value);
@@ -851,6 +872,7 @@ async function main() {
     assignStatus(all);
     await writeFile(options.progress, JSON.stringify(all), "utf8");
     await writeCsv(all, options.out);
+    await writeReviewCsv(all, options.reviewOut);
   };
 
   const fresh = await runBatches(todo, options, flush);
@@ -858,7 +880,8 @@ async function main() {
 
   assignStatus(rows);
   await writeCsv(rows, options.out);
-  report(rows, options.out);
+  const reviewCount = await writeReviewCsv(rows, options.reviewOut);
+  report(rows, options.out, options.reviewOut, reviewCount);
 }
 
 main().catch((error) => {
